@@ -5,7 +5,7 @@ at home and reach them from the internet via a cloud proxy. All traffic passes o
 configuration is required for your router.
 
 This repo is everything you run **at home**. It consists of `cah.py`, a cli that _registers_ with a cloud server and 
-manages the connection, plus "Home console", a small Django app that controls SSH revdrse tunnels for incoming traffic and 
+manages the connection, plus "Home console", a small Django app that controls SSH reverse tunnels for incoming traffic and 
 TLS certificates.
 
 The whole process goes like this:
@@ -17,7 +17,7 @@ The whole process goes like this:
 * get it a certificate if you need to. 
 
 Incoming traffic will now reach the cloud server's HAProxy and be routed to your home machine through the tunnel.
-Routing will be based both on hostname (host http header or SNI SNI hostname for HTTPS) and public port.
+Routing will be based both on hostname (host http header or SNI hostname for HTTPS) and public port.
 
 ## Prerequisites
 
