@@ -34,6 +34,9 @@ python cah.py start <profile> [--port PORT] [--no-reconnect]
 # List registered profiles (local only, no network calls)
 python cah.py list
 
+# Show a profile's Home Console URL and tunnels: public address -> tunnel port -> home target (local only)
+python cah.py status <profile>
+
 # Forget the cloud's trusted SSH host key (after the cloud was rebuilt/redeployed)
 python cah.py reset-host-key <profile> [-y|--yes]
 

@@ -119,8 +119,13 @@ def _is_port_open(port):
         return False
 
 
-def _run_manage(config_path, *cmd_args, capture=True):
-    env = dict(os.environ, HOME_CONFIG=str(config_path))
+def _console_url(port):
+    # runserver binds 0.0.0.0; localhost is the address to actually open.
+    return f'http://localhost:{port}/'
+
+
+def _run_manage(config_path, *cmd_args, capture=True, extra_env=None):
+    env = dict(os.environ, HOME_CONFIG=str(config_path), **(extra_env or {}))
     return subprocess.run(
         [sys.executable, str(_MANAGE_PY), *cmd_args],
         env=env,
@@ -321,6 +326,7 @@ def cmd_start(args):
     _refresh_inbound_port_ranges(data, config_path)
 
     print(f'Starting Home Console for "{args.profile}" on port {port}...')
+    print(f'Home Console: {_console_url(port)}')
     env = dict(os.environ, HOME_CONFIG=str(config_path))
     # Reconnecting happens inside the Home Console (domains.supervisor), not
     # here, so the process that owns the tunnels is the one watching them --
@@ -349,13 +355,13 @@ def cmd_list(args):
         port = data.get('home_console_port')
         running = 'yes' if port and _is_port_open(port) else 'no'
         rows.append((profile_dir.name, cl.get('cloudserver_url', '-'), cl.get('home_slug', '-'),
-                     str(port) if port else '-', running))
+                     _console_url(port) if port else '-', running))
 
     if not rows:
         print('No profiles registered yet. Run: python cah.py register --token <token>')
         return
 
-    header = ('NAME', 'CLOUD', 'SLUG', 'PORT', 'RUNNING')
+    header = ('NAME', 'CLOUD', 'SLUG', 'CONSOLE', 'RUNNING')
     widths = [max(len(str(r[i])) for r in (header, *rows)) for i in range(len(header))]
 
     def fmt(row):
@@ -364,6 +370,24 @@ def cmd_list(args):
     print(fmt(header))
     for row in rows:
         print(fmt(row))
+
+
+def cmd_status(args):
+    config_path = _profile_config_path(args.profile)
+    data = _load_yaml(config_path)
+    cl = data.get('cloudlink', {})
+    port = data.get('home_console_port')
+    if port:
+        console = f'{_console_url(port)} ({"running" if _is_port_open(port) else "not running"})'
+    else:
+        console = f'not started yet (python cah.py start {args.profile})'
+
+    print(f'Profile:      {args.profile}')
+    print(f'Cloud server: {cl.get("cloudserver_url", "-")} (home slug: {cl.get("home_slug", "-")})')
+    print(f'Home Console: {console}')
+    print(flush=True)
+    result = _run_manage(config_path, 'list_tunnels', capture=False, extra_env={'CAH_QUIET_BANNER': '1'})
+    sys.exit(result.returncode)
 
 
 def cmd_remove(args):
@@ -442,6 +466,10 @@ def main():
     p_list = subparsers.add_parser('list', help='List registered profiles')
     p_list.set_defaults(func=cmd_list)
 
+    p_status = subparsers.add_parser('status', help="Show a profile's Home Console URL and its tunnels")
+    p_status.add_argument('profile', help='Profile name (see: python cah.py list)')
+    p_status.set_defaults(func=cmd_status)
+
     p_remove = subparsers.add_parser('remove', help='Deregister a profile from its cloud server and delete it locally')
     p_remove.add_argument('profile', help='Profile name (see: python cah.py list)')
     p_remove.add_argument('-y', '--yes', action='store_true', help='Skip the confirmation prompt')
@@ -462,7 +490,7 @@ def main():
     # Swapping format_usage()'s 7-char "usage: " for a 2-space indent, so
     # wrapped continuation lines shift left by the same 5 to stay aligned.
     usages = []
-    for sub in (p_register, p_start, p_list, p_remove, p_reset_host_key):
+    for sub in (p_register, p_start, p_list, p_status, p_remove, p_reset_host_key):
         first, *rest = sub.format_usage().rstrip().splitlines()
         usages.append('\n'.join(['  ' + first.removeprefix('usage: ')] + [line[5:] for line in rest]))
     parser.epilog = 'commands:\n' + '\n'.join(usages) + '\n\nRun "cah.py <command> -h" for details on a command\'s options.'

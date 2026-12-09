@@ -15,7 +15,8 @@ class CloudlinkConfig(AppConfig):
             raise SystemExit(f'\n[cloudlink] {e}\n')
         except ValueError as e:
             raise SystemExit(f'\n[cloudlink] Invalid configuration: {e}\n')
-        if not os.environ.get('RUN_MAIN'):
+        # CAH_QUIET_BANNER: set by cah.py for commands whose output is a report of its own.
+        if not os.environ.get('RUN_MAIN') and not os.environ.get('CAH_QUIET_BANNER'):
             deploy_path = cfg.certbot.deploy_path or '(not set)'
             print(
                 f'\n[cloudlink]'

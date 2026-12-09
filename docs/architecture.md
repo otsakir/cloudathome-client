@@ -40,7 +40,8 @@ aren't obvious from reading a single file in isolation.
     │   │                                #   supervisor.py: auto-reconnects tunnels marked keep_open
     │   └── management/commands/
     │       ├── reconnect_tunnels.py     # re-registers cloud mappings + reopens tunnels
-    │       └── deregister.py            # disconnects tunnels, releases the home slot, revokes the API token
+    │       ├── deregister.py            # disconnects tunnels, releases the home slot, revokes the API token
+    │       └── list_tunnels.py          # tunnel table printed by `cah.py status` (local only)
     ├── playbooks/                       # scripted multi-step flows (e.g. IssueCertificatePlaybook), listed on the dashboard
     └── tests/                           # pytest suite
 ```
