@@ -44,6 +44,21 @@ This is a machine-wide setting, not a per-profile one — it applies to every
 profile's Home Console on this box, since it's really about which names reach
 *this machine*, not any particular cloud connection.
 
+## Profile names
+
+A profile name is the name of its directory under `providers/`, and it appears
+in the commands `cah.py` prints and in systemd unit names
+([running-as-a-service.md](running-as-a-service.md)). So it must be lowercase
+letters and digits, optionally separated by single `-` or `_`, and at most 40
+characters long (`myhome`, `home_2`, `cloudathome-example-org`). Every `cah.py`
+command enforces this, including `register -o`, where the rule applies to the
+name of the directory that will hold `config.yaml`. A profile directory created
+before this rule existed whose name breaks it has to be renamed (stop its Home
+Console first, then `mv providers/<old> providers/<new>`) before `cah.py` will
+accept it again. Moving it is safe, since nothing inside `config.yaml` refers to
+the directory's own name except `ssh.private_key_path`, which is absolute: update
+that path too if the key lives in the profile directory.
+
 ## Profile `config.yaml`
 
 Written by `cah.py register`; see `providers/config.yaml.example` for every

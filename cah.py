@@ -68,10 +68,84 @@ def _resolve_default_cloudserver_url():
     return _load_home_yaml().get('default_cloudserver_url') or DEFAULT_CLOUDSERVER_URL
 
 
+PROFILE_NAME_MAX_LEN = 40
+_PROFILE_NAME_RE = re.compile(r'[a-z0-9]+(?:[-_][a-z0-9]+)*')
+_PROFILE_NAME_RULE = (f"lowercase letters and digits, optionally separated by single '-' or '_', "
+                      f"at most {PROFILE_NAME_MAX_LEN} characters")
+
+
+def _profile_name_error(name):
+    """Why `name` is not a valid profile name, or None if it is.
+
+    Profile names become directory names under providers/ and appear in the shell
+    commands we print (and in systemd unit names, see docs/running-as-a-service.md),
+    so only a small, safe character set is allowed -- the same one
+    _suggest_profile_name() produces. Checking this on every lookup also keeps
+    paths (and remove's rmtree) inside providers/.
+    """
+    if _PROFILE_NAME_RE.fullmatch(name) and len(name) <= PROFILE_NAME_MAX_LEN:
+        return None
+    msg = f"invalid profile name '{name}': use {_PROFILE_NAME_RULE}"
+    suggestion = _sanitize_for_dirname(name)[:PROFILE_NAME_MAX_LEN].strip('-')
+    if suggestion not in ('home', name):
+        msg += f" (e.g. '{suggestion}')"
+    return msg
+
+
+def profile_name(value):
+    """argparse `type=` for every profile argument."""
+    err = _profile_name_error(value)
+    if err:
+        raise argparse.ArgumentTypeError(err)
+    return value
+
+
+def cloudserver_url(value):
+    """argparse `type=` for --cloudserver-url (also applied to home.yaml's default)."""
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        raise argparse.ArgumentTypeError(
+            f"'{value}' is not a valid cloud server URL: expected http(s)://host[:port]")
+    try:
+        parsed.port  # raises on a malformed/out-of-range port
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{value}' is not a valid cloud server URL: bad port")
+    return value.strip()
+
+
+def tcp_port(value):
+    """argparse `type=` for --port."""
+    try:
+        port = int(value)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"'{value}' is not a valid port: expected 1-65535")
+    return port
+
+
+def api_token(value):
+    """argparse `type=` for --token."""
+    value = value.strip()
+    if not value or any(c.isspace() for c in value):
+        raise argparse.ArgumentTypeError('API token must be a single non-empty word')
+    return value
+
+
+def readable_file(value):
+    """argparse `type=` for --public-key/--private-key."""
+    path = Path(value).expanduser()
+    if not path.is_file():
+        raise argparse.ArgumentTypeError(f"'{value}' is not a file")
+    if not os.access(path, os.R_OK):
+        raise argparse.ArgumentTypeError(f"'{value}' is not readable")
+    return path
+
+
 def _validate_profile_name(name):
-    """Guard against unsafe directory names: must be a single, visible path component."""
-    if not name or '/' in name or os.sep in name or name.startswith('.'):
-        _error(f"invalid profile name '{name}': must be a plain name, no '/' and no leading dot")
+    err = _profile_name_error(name)
+    if err:
+        _error(err)
 
 
 def _sanitize_for_dirname(s):
@@ -80,16 +154,20 @@ def _sanitize_for_dirname(s):
 
 def _suggest_profile_name(providers_dir, ssh_host):
     """Default profile directory name: sanitized ssh host, disambiguated with a numeric suffix."""
-    base = _sanitize_for_dirname(ssh_host)
+    base = _sanitize_for_dirname(ssh_host or '')[:PROFILE_NAME_MAX_LEN].strip('-')
     if not (providers_dir / base).exists():
         return base
     n = 2
-    while (providers_dir / f'{base}-{n}').exists():
+    while True:
+        suffix = f'-{n}'
+        candidate = base[:PROFILE_NAME_MAX_LEN - len(suffix)].strip('-') + suffix
+        if not (providers_dir / candidate).exists():
+            return candidate
         n += 1
-    return f'{base}-{n}'
 
 
 def _profile_config_path(name):
+    _validate_profile_name(name)
     config_path = _HOME_DIR / 'providers' / name / 'config.yaml'
     if not config_path.exists():
         _error(f"no such profile: {name} (run 'python cah.py register {name} ...' first, "
@@ -151,8 +229,12 @@ def cmd_register(args):
     if bool(args.public_key) != bool(args.private_key):
         _error('--public-key and --private-key must be given together')
 
-    cloudserver_url = args.cloudserver_url or _resolve_default_cloudserver_url()
-    base_url = cloudserver_url.rstrip('/')
+    url = args.cloudserver_url or _resolve_default_cloudserver_url()
+    try:
+        url = cloudserver_url(url)
+    except argparse.ArgumentTypeError as e:  # only reachable via home.yaml's default_cloudserver_url
+        _error(f'{e} (from default_cloudserver_url in home.yaml)')
+    base_url = url.rstrip('/')
     if args.cloudserver_url:
         source = '--cloudserver-url'
     elif _load_home_yaml().get('default_cloudserver_url'):
@@ -166,6 +248,8 @@ def cmd_register(args):
     if args.output:
         output_path = args.output
         profile_dir = output_path.parent
+        # The profile name is the directory holding config.yaml, so it follows the same rule.
+        _validate_profile_name(profile_dir.resolve().name)
     else:
         if args.profile:
             _validate_profile_name(args.profile)
@@ -438,26 +522,26 @@ def main():
     subparsers = parser.add_subparsers(dest='command', required=True)
 
     p_register = subparsers.add_parser('register', help='Register this home with a cloud server')
-    p_register.add_argument('profile', type=str, nargs='?', default=None,
+    p_register.add_argument('profile', type=profile_name, nargs='?', default=None,
                              help='Profile name: a local label for this cloud connection, used as '
                                   'the directory name under providers/ (default: derived from the '
                                   'cloud server hostname)')
-    p_register.add_argument('--cloudserver-url', default=None,
+    p_register.add_argument('--cloudserver-url', type=cloudserver_url, default=None,
                              help='Base URL of the cloud server (default: home.yaml\'s '
                                   f'default_cloudserver_url, or {DEFAULT_CLOUDSERVER_URL})')
-    p_register.add_argument('--token', required=True, help='API token, from the cloud server dashboard')
-    p_register.add_argument('--public-key', type=Path, default=None,
+    p_register.add_argument('--token', type=api_token, required=True, help='API token, from the cloud server dashboard')
+    p_register.add_argument('--public-key', type=readable_file, default=None,
                              help='Path to an existing SSH public key (default: generate a new '
                                   'dedicated keypair for this profile)')
-    p_register.add_argument('--private-key', type=Path, default=None,
+    p_register.add_argument('--private-key', type=readable_file, default=None,
                              help='Path to an existing SSH private key (must be given together with --public-key)')
     p_register.add_argument('-o', '--output', type=Path, default=None,
                              help='Output path for config.yaml (default: providers/<profile>/config.yaml)')
     p_register.set_defaults(func=cmd_register)
 
     p_start = subparsers.add_parser('start', help='Start the Home Console for a profile')
-    p_start.add_argument('profile', help='Profile name (see: python cah.py list)')
-    p_start.add_argument('--port', type=int, default=None,
+    p_start.add_argument('profile', type=profile_name, help='Profile name (see: python cah.py list)')
+    p_start.add_argument('--port', type=tcp_port, default=None,
                           help='Port to serve on (default: auto-assigned and remembered per profile)')
     p_start.add_argument('--no-reconnect', action='store_true',
                           help='Neither reconnect tunnels on startup nor automatically reconnect them when they drop')
@@ -467,11 +551,11 @@ def main():
     p_list.set_defaults(func=cmd_list)
 
     p_status = subparsers.add_parser('status', help="Show a profile's Home Console URL and its tunnels")
-    p_status.add_argument('profile', help='Profile name (see: python cah.py list)')
+    p_status.add_argument('profile', type=profile_name, help='Profile name (see: python cah.py list)')
     p_status.set_defaults(func=cmd_status)
 
     p_remove = subparsers.add_parser('remove', help='Deregister a profile from its cloud server and delete it locally')
-    p_remove.add_argument('profile', help='Profile name (see: python cah.py list)')
+    p_remove.add_argument('profile', type=profile_name, help='Profile name (see: python cah.py list)')
     p_remove.add_argument('-y', '--yes', action='store_true', help='Skip the confirmation prompt')
     p_remove.add_argument('-f', '--force', action='store_true',
                            help='Delete the profile locally even if the cloud server is unreachable '
@@ -481,7 +565,7 @@ def main():
     p_reset_host_key = subparsers.add_parser(
         'reset-host-key',
         help="Forget the cloud server's trusted SSH host key (after the cloud was rebuilt/redeployed)")
-    p_reset_host_key.add_argument('profile', help='Profile name (see: python cah.py list)')
+    p_reset_host_key.add_argument('profile', type=profile_name, help='Profile name (see: python cah.py list)')
     p_reset_host_key.add_argument('-y', '--yes', action='store_true', help='Skip the confirmation prompt')
     p_reset_host_key.set_defaults(func=cmd_reset_host_key)
 
